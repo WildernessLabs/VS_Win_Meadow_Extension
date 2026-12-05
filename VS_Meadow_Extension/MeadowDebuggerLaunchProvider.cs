@@ -347,6 +347,12 @@ namespace Meadow
                 ["debuggerName"] = "Visual Studio"
             };
 
+            // Opt-in from the project file: <MeadowAllowMethodEvaluation>true</MeadowAllowMethodEvaluation>
+            if (await IsMethodEvaluationAllowedAsync())
+            {
+                launchConfig["allowMethodEvaluation"] = true;
+            }
+
             var settings = new DebugLaunchSettings(launchOptions)
             {
                 LaunchDebugEngineGuid = DapEngineGuid,
@@ -397,6 +403,16 @@ namespace Meadow
             var relativeOutputPath = await properties.GetEvaluatedPropertyValueAsync("OutputPath");
 
             return Path.Combine(projectDir, relativeOutputPath);
+        }
+
+        private async Task<bool> IsMethodEvaluationAllowedAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            var properties = configuredProject.Services.ProjectPropertiesProvider.GetCommonProperties();
+            var value = await properties.GetEvaluatedPropertyValueAsync("MeadowAllowMethodEvaluation");
+
+            return string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task<bool> IsProjectAMeadowApp()

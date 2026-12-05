@@ -63,6 +63,18 @@ The extension supports debugging Meadow applications running on compatible hardw
 
 One important note: debug sessions are now properly cleaned up when you stop debugging. The device is resumed and left in a clean state, allowing you to immediately redeploy and debug again without requiring a hardware reset.
 
+## Evaluating methods while debugging
+
+By default the Watch window will not call methods, property getters or `ToString()` at a breakpoint, because the Meadow runtime is only partly suspended at a stop and a call can hang it. To allow them, add this to the app's `.csproj` and restart the debug session:
+
+```xml
+<PropertyGroup>
+  <MeadowAllowMethodEvaluation>true</MeadowAllowMethodEvaluation>
+</PropertyGroup>
+```
+
+It is passed to the adapter as `allowMethodEvaluation` in the launch JSON.
+
 ## File Logging for Diagnostics
 
 By default, the DAP adapter runs with tracing enabled but does not write to a log file. This keeps the user's system clean while still allowing us to capture diagnostic information if needed.
