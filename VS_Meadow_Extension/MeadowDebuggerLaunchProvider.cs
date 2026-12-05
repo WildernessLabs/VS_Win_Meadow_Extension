@@ -295,6 +295,7 @@ namespace Meadow
             }
 
             Globals.DebugOrDeployInProgress = true;
+            Globals.ActiveDebugPort = serial;
 
             var projectFullPath = configuredProject.UnconfiguredProject.FullPath;
             var projectPath = Path.GetDirectoryName(projectFullPath);
@@ -341,7 +342,9 @@ namespace Meadow
                 ["projectConfiguration"] = configuration,
                 ["serial"] = serial,
                 ["msbuildPropertyFile"] = propsFile,
-                ["debugPort"] = DebugPort
+                ["debugPort"] = DebugPort,
+                // the debug adapter is shared with other IDEs: tell it which one this is for its messages
+                ["debuggerName"] = "Visual Studio"
             };
 
             var settings = new DebugLaunchSettings(launchOptions)

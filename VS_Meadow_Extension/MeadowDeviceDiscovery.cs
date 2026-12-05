@@ -163,6 +163,15 @@ namespace Meadow
                 Status = cachedInfo?.Status ?? DeviceStatus.Available
             };
 
+            // The debug adapter keeps the port of an active debug session open: leave it alone rather than
+            // opening it to see whether it is free (the answer is known, and a probe can disturb the session).
+            var activePort = Globals.ActiveDebugPort;
+            if (!string.IsNullOrEmpty(activePort) && string.Equals(activePort, port, StringComparison.OrdinalIgnoreCase))
+            {
+                deviceInfo.Status = DeviceStatus.Busy;
+                return deviceInfo;
+            }
+
             var utcNow = DateTime.UtcNow;
             lock (_probeLock)
             {

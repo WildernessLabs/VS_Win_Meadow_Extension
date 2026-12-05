@@ -67,7 +67,9 @@ One important note: debug sessions are now properly cleaned up when you stop deb
 
 By default, the DAP adapter runs with tracing enabled but does not write to a log file. This keeps the user's system clean while still allowing us to capture diagnostic information if needed.
 
-If you need to enable file logging to troubleshoot a specific issue, you can modify the MeadowDebugAdapter.pkgdef file:
+The adapter now writes one log per debug session to `%LOCALAPPDATA%\WildernessLabs\DebugAdapterLogs` (the newest 10 are kept). Read the newest file first when a session misbehaves. Its last lines show how the session was ended (`[host] received ...`, `[host] protocol stream ended`, `[host] process exit`).
+
+To write to a different place instead, you can modify the MeadowDebugAdapter.pkgdef file:
 
 In VS_Meadow_Extension.2022\MeadowDebugAdapter.pkgdef, change this line:
 

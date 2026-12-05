@@ -104,7 +104,8 @@ namespace Meadow
         /// <param name="reason">The reason the debugger entered design mode.</param>
         private void OnEnterDesignMode(dbgEventReason reason)
         {
-            // Add your custom logic here
+            // The debug session is over: the adapter has released the device's port, so it may be probed again.
+            Globals.ActiveDebugPort = null;
         }
 
         /// <summary>
