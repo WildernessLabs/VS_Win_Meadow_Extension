@@ -74,7 +74,8 @@ namespace Meadow
                         projectConfiguration = configuration,
                         serial = serial,
                         msbuildPropertyFile = msbuildPropertyFile,
-                        debugPort = 0  // Deploy without debugging
+                        noDebug = true,  // standard DAP: deploy and run without the debugger
+                        debugPort = 0    // older adapters only look at the port
                     });
 
                     // Monitor output for progress events and completion
