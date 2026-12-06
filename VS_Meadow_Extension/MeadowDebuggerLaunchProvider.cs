@@ -36,6 +36,11 @@ namespace Meadow
         private volatile bool _devicePollTimerStarted;
         private string _lastDeviceSignature = string.Empty;
 
+        // Only one device poll may run at a time across every project in the solution. The device query takes
+        // seconds on Windows and holds a lock in the CLI, so overlapping polls queued up behind it (over 100 threads
+        // in one hang) and the one started from the UI thread froze Visual Studio.
+        private static int s_devicePollRunning;
+
         private static readonly TimeSpan RefreshDebounce = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan SelfWriteWatcherQuietPeriod = TimeSpan.FromSeconds(2);
 
@@ -182,6 +187,12 @@ namespace Meadow
                 return;
             }
 
+            // A poll is already running somewhere in the solution: it will refresh the list, so skip this one.
+            if (Interlocked.Exchange(ref s_devicePollRunning, 1) == 1)
+            {
+                return;
+            }
+
             try
             {
                 var devices = await MeadowDeviceDiscovery.GetDetailedDeviceInfoAsync(forceRefresh: true);
@@ -202,6 +213,10 @@ namespace Meadow
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[MeadowDebuggerLaunchProvider] PollDevicesAndRefreshIfChangedAsync error: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref s_devicePollRunning, 0);
             }
         }
 
@@ -257,8 +272,9 @@ namespace Meadow
                 EnableFileSystemWatcher();
             }
 
-            // Trigger an on-demand poll to reduce stale dropdown state.
-            _ = PollDevicesAndRefreshIfChangedAsync();
+            // Trigger an on-demand poll to reduce stale dropdown state. Run it off the UI thread: the start of
+            // the poll can block on the device query, and this method is called on the UI thread when F5 is pressed.
+            _ = Task.Run(PollDevicesAndRefreshIfChangedAsync);
 
             if (profile?.CommandName != "Meadow")
             {
