@@ -1,3 +1,5 @@
+using EnvDTE;
+using EnvDTE80;
 using Microsoft.VisualStudio.ProjectSystem;
 using Microsoft.VisualStudio.ProjectSystem.Debug;
 using Microsoft.VisualStudio.ProjectSystem.VS.Debug;
@@ -33,6 +35,11 @@ namespace Meadow
         private volatile bool _suppressWatcherEvents;
         private volatile bool _devicePollTimerStarted;
         private string _lastDeviceSignature = string.Empty;
+
+        // Only one device poll may run at a time across every project in the solution. The device query takes
+        // seconds on Windows and holds a lock in the CLI, so overlapping polls queued up behind it (over 100 threads
+        // in one hang) and the one started from the UI thread froze Visual Studio.
+        private static int s_devicePollRunning;
 
         private static readonly TimeSpan RefreshDebounce = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan SelfWriteWatcherQuietPeriod = TimeSpan.FromSeconds(2);
@@ -180,6 +187,12 @@ namespace Meadow
                 return;
             }
 
+            // A poll is already running somewhere in the solution: it will refresh the list, so skip this one.
+            if (Interlocked.Exchange(ref s_devicePollRunning, 1) == 1)
+            {
+                return;
+            }
+
             try
             {
                 var devices = await MeadowDeviceDiscovery.GetDetailedDeviceInfoAsync(forceRefresh: true);
@@ -200,6 +213,10 @@ namespace Meadow
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[MeadowDebuggerLaunchProvider] PollDevicesAndRefreshIfChangedAsync error: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref s_devicePollRunning, 0);
             }
         }
 
@@ -255,8 +272,9 @@ namespace Meadow
                 EnableFileSystemWatcher();
             }
 
-            // Trigger an on-demand poll to reduce stale dropdown state.
-            _ = PollDevicesAndRefreshIfChangedAsync();
+            // Trigger an on-demand poll to reduce stale dropdown state. Run it off the UI thread: the start of
+            // the poll can block on the device query, and this method is called on the UI thread when F5 is pressed.
+            _ = Task.Run(PollDevicesAndRefreshIfChangedAsync);
 
             if (profile?.CommandName != "Meadow")
             {
@@ -294,7 +312,10 @@ namespace Meadow
                 return Array.Empty<IDebugLaunchSettings>();
             }
 
+            await EnsureSessionEndHandlerAsync();
+
             Globals.DebugOrDeployInProgress = true;
+            Globals.ActiveDebugPort = serial;
 
             var projectFullPath = configuredProject.UnconfiguredProject.FullPath;
             var projectPath = Path.GetDirectoryName(projectFullPath);
@@ -316,6 +337,7 @@ namespace Meadow
             }
 
             var propsFile = GenerateMSBuildPropertyFile(outputPath, "App");
+            Globals.ActiveDebugPropertyFile = propsFile;
             if (!File.Exists(propsFile))
             {
                 OutputLogger.Instance?.Log($"ERROR: Failed to create MSBuild property file at: {propsFile}");
@@ -341,8 +363,16 @@ namespace Meadow
                 ["projectConfiguration"] = configuration,
                 ["serial"] = serial,
                 ["msbuildPropertyFile"] = propsFile,
-                ["debugPort"] = DebugPort
+                ["debugPort"] = DebugPort,
+                // the debug adapter is shared with other IDEs: tell it which one this is for its messages
+                ["debuggerName"] = "Visual Studio"
             };
+
+            // Opt-in from the project file: <MeadowAllowMethodEvaluation>true</MeadowAllowMethodEvaluation>
+            if (await IsMethodEvaluationAllowedAsync())
+            {
+                launchConfig["allowMethodEvaluation"] = true;
+            }
 
             var settings = new DebugLaunchSettings(launchOptions)
             {
@@ -394,6 +424,53 @@ namespace Meadow
             var relativeOutputPath = await properties.GetEvaluatedPropertyValueAsync("OutputPath");
 
             return Path.Combine(projectDir, relativeOutputPath);
+        }
+
+        private static DebuggerEvents _debuggerEvents;
+
+        /// <summary>
+        /// Watches for the end of a debug session. This lives here and not in MeadowPackage because nothing loads
+        /// that package when a project is only debugged, so its handler was never registered.
+        /// </summary>
+        private static async Task EnsureSessionEndHandlerAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            if (_debuggerEvents != null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (Microsoft.VisualStudio.Shell.Package.GetGlobalService(typeof(Microsoft.VisualStudio.Shell.Interop.SDTE)) is DTE2 dte)
+                {
+                    // keep the reference: the events object stops raising once it is collected
+                    _debuggerEvents = dte.Events.DebuggerEvents;
+                    _debuggerEvents.OnEnterDesignMode += _ =>
+                    {
+                        // the adapter has released the device's port and no longer needs its property file
+                        Globals.ActiveDebugPort = null;
+                        Globals.DeletePropertyFiles(onlyStale: false);
+                    };
+
+                    Globals.DeletePropertyFiles(onlyStale: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MeadowDebuggerLaunchProvider] Could not watch for the end of debug sessions: {ex.Message}");
+            }
+        }
+
+        private async Task<bool> IsMethodEvaluationAllowedAsync()
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+            var properties = configuredProject.Services.ProjectPropertiesProvider.GetCommonProperties();
+            var value = await properties.GetEvaluatedPropertyValueAsync("MeadowAllowMethodEvaluation");
+
+            return string.Equals(value?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task<bool> IsProjectAMeadowApp()

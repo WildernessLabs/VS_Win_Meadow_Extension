@@ -95,6 +95,9 @@ namespace Meadow
                 throw;
             }
             
+            // property files of sessions that ended without cleaning up (a crash, or VS closed mid-session)
+            Globals.DeletePropertyFiles(onlyStale: true);
+
             _isInitialized = true;
         }
 
@@ -104,7 +107,9 @@ namespace Meadow
         /// <param name="reason">The reason the debugger entered design mode.</param>
         private void OnEnterDesignMode(dbgEventReason reason)
         {
-            // Add your custom logic here
+            // The debug session is over: the adapter has released the device's port, so it may be probed again.
+            Globals.ActiveDebugPort = null;
+            Globals.DeletePropertyFiles(onlyStale: false);
         }
 
         /// <summary>

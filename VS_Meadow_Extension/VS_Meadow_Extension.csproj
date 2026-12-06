@@ -157,10 +157,6 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
-    <Content Include="DapAdapter\**\*.*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <IncludeInVSIX>true</IncludeInVSIX>
-    </Content>
     <Content Include="MeadowDebugAdapter.pkgdef">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
@@ -250,6 +246,14 @@
       <DapAdapterFiles Include="$(DapAdapterSourceDir)**\*.*" />
     </ItemGroup>
     <Copy SourceFiles="@(DapAdapterFiles)" DestinationFolder="$(MSBuildProjectDirectory)\DapAdapter\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <!-- Add the copied files to the VSIX here, not as a static Content glob: a glob is read when the project is
+         loaded, before this copy runs, so a first build with no DapAdapter folder produced a VSIX without the
+         adapter. Only the files just copied are added, so leftovers from another configuration stay out. -->
+    <ItemGroup>
+      <Content Include="@(DapAdapterFiles->'DapAdapter\%(RecursiveDir)%(Filename)%(Extension)')">
+        <IncludeInVSIX>true</IncludeInVSIX>
+      </Content>
+    </ItemGroup>
     <Message Text="Copied DAP adapter files to DapAdapter/" Importance="high" />
   </Target>
   <Target Name="AfterBuild">
