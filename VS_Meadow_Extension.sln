@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Meadow.Contracts", "..\Mead
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VS_Meadow_Extension", "VS_Meadow_Extension\VS_Meadow_Extension.csproj", "{103D69C2-B61C-4E0B-B3EA-C85C6F831988}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "VS_Meadow_Extension.Tests", "VS_Meadow_Extension.Tests\VS_Meadow_Extension.Tests.csproj", "{7147EEE3-97D2-4961-BEC4-4D7A6026A531}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -51,6 +53,10 @@ Global
 		{103D69C2-B61C-4E0B-B3EA-C85C6F831988}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{103D69C2-B61C-4E0B-B3EA-C85C6F831988}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{103D69C2-B61C-4E0B-B3EA-C85C6F831988}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7147EEE3-97D2-4961-BEC4-4D7A6026A531}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7147EEE3-97D2-4961-BEC4-4D7A6026A531}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7147EEE3-97D2-4961-BEC4-4D7A6026A531}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7147EEE3-97D2-4961-BEC4-4D7A6026A531}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

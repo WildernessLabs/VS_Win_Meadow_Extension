@@ -19,13 +19,13 @@ namespace Meadow
         // deploy: a Meadow OS 3.x publish and deploy takes well over a minute, and publishing can be quiet.
         private static readonly TimeSpan AdapterSilenceTimeout = TimeSpan.FromMinutes(5);
 
-        private readonly OutputLogger _logger;
+        private readonly Action<string> _log;
         private readonly string _adapterPath;
         private int _sequence = 1;
 
-        public DapDeploymentHelper(OutputLogger logger, string adapterPath)
+        public DapDeploymentHelper(Action<string> log, string adapterPath)
         {
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _log = log ?? throw new ArgumentNullException(nameof(log));
             _adapterPath = adapterPath ?? throw new ArgumentNullException(nameof(adapterPath));
         }
 
@@ -53,7 +53,7 @@ namespace Meadow
             {
                 if (process == null)
                 {
-                    _logger?.Log("ERROR: Failed to start DAP adapter process");
+                    _log("ERROR: Failed to start DAP adapter process");
                     return false;
                 }
 
@@ -83,7 +83,8 @@ namespace Meadow
                     });
 
                     // Monitor output for progress events and completion
-                    bool deploymentSuccess = await MonitorDeploymentAsync(process, cancellationToken);
+                    bool deploymentSuccess = await MonitorDeploymentAsync(
+                        process.StandardOutput, process.StandardError, AdapterSilenceTimeout, cancellationToken);
 
                     // Disconnect
                     await SendDapRequestAsync(process.StandardInput, "disconnect", new { });
@@ -98,7 +99,7 @@ namespace Meadow
                 }
                 catch (Exception ex)
                 {
-                    _logger?.Log($"ERROR: DAP deployment failed: {ex.Message}");
+                    _log($"ERROR: DAP deployment failed: {ex.Message}");
                     return false;
                 }
             }
@@ -129,11 +130,12 @@ namespace Meadow
             public bool DeploymentComplete { get; set; }
         }
 
-        private async Task<bool> MonitorDeploymentAsync(Process process, CancellationToken cancellationToken)
+        internal async Task<bool> MonitorDeploymentAsync(
+            TextReader stdout, TextReader stderr, TimeSpan silenceTimeout, CancellationToken cancellationToken)
         {
             var deploymentState = new DeploymentState();
             bool deploymentSuccess = false;
-            var timeoutCts = new CancellationTokenSource(AdapterSilenceTimeout);
+            var timeoutCts = new CancellationTokenSource(silenceTimeout);
             var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
             try
@@ -142,11 +144,11 @@ namespace Meadow
                 Action adapterIsAlive = () =>
                 {
                     // stderr can still be read after this method has finished and disposed the source
-                    try { timeoutCts.CancelAfter(AdapterSilenceTimeout); }
+                    try { timeoutCts.CancelAfter(silenceTimeout); }
                     catch (ObjectDisposedException) { }
                 };
-                var stdoutTask = MonitorStdoutAsync(process, linkedCts.Token, deploymentState, adapterIsAlive);
-                _ = MonitorStderrAsync(process, linkedCts.Token, adapterIsAlive);
+                var stdoutTask = MonitorStdoutAsync(stdout, linkedCts.Token, deploymentState, adapterIsAlive);
+                _ = MonitorStderrAsync(stderr, linkedCts.Token, adapterIsAlive);
 
                 // A pending read can't be cancelled, so wait for the cancellation as well as for the output
                 await Task.WhenAny(stdoutTask, Task.Delay(Timeout.Infinite, linkedCts.Token));
@@ -158,12 +160,12 @@ namespace Meadow
                 }
                 else if (timeoutCts.Token.IsCancellationRequested)
                 {
-                    _logger?.Log($"ERROR: Deployment timed out. The adapter sent nothing for {AdapterSilenceTimeout.TotalMinutes} minutes.");
+                    _log($"ERROR: Deployment timed out. The adapter sent nothing for {silenceTimeout.TotalMinutes} minutes.");
                     deploymentSuccess = false;
                 }
                 else if (cancellationToken.IsCancellationRequested)
                 {
-                    _logger?.Log("ERROR: Deployment was cancelled by user.");
+                    _log("ERROR: Deployment was cancelled by user.");
                     deploymentSuccess = false;
                 }
 
@@ -176,13 +178,13 @@ namespace Meadow
             }
         }
 
-        private async Task MonitorStdoutAsync(Process process, CancellationToken cancellationToken, DeploymentState deploymentState, Action adapterIsAlive)
+        private async Task MonitorStdoutAsync(TextReader stdout, CancellationToken cancellationToken, DeploymentState deploymentState, Action adapterIsAlive)
         {
             try
             {
-                while (!process.HasExited && !cancellationToken.IsCancellationRequested)
+                while (!cancellationToken.IsCancellationRequested)
                 {
-                    var line = await process.StandardOutput.ReadLineAsync();
+                    var line = await stdout.ReadLineAsync();
                     if (line == null || cancellationToken.IsCancellationRequested) break;
                     adapterIsAlive();
 
@@ -192,21 +194,21 @@ namespace Meadow
                         try
                         {
                             // Skip blank line after header
-                            await process.StandardOutput.ReadLineAsync();
+                            await stdout.ReadLineAsync();
                             var contentLength = int.Parse(line.Substring(15).Trim());
 
                             if (contentLength <= 0 || contentLength > 1024 * 1024)
                             {
-                                _logger?.Log($"WARNING: Invalid DAP message length: {contentLength}");
+                                _log($"WARNING: Invalid DAP message length: {contentLength}");
                                 continue;
                             }
 
                             // Read JSON message
                             var messageBuffer = new char[contentLength];
-                            int bytesRead = await process.StandardOutput.ReadAsync(messageBuffer, 0, contentLength);
+                            int bytesRead = await stdout.ReadAsync(messageBuffer, 0, contentLength);
                             if (bytesRead != contentLength)
                             {
-                                _logger?.Log($"WARNING: Expected {contentLength} bytes, got {bytesRead}");
+                                _log($"WARNING: Expected {contentLength} bytes, got {bytesRead}");
                                 continue;
                             }
 
@@ -239,7 +241,7 @@ namespace Meadow
                                         }
                                         else
                                         {
-                                            _logger?.Log($"ERROR: Adapter exited with code {code}");
+                                            _log($"ERROR: Adapter exited with code {code}");
                                             deploymentState.DeploymentComplete = true;
                                             deploymentState.LaunchSucceeded = false;
                                         }
@@ -255,13 +257,13 @@ namespace Meadow
                                     {
                                         if (success)
                                         {
-                                            _logger?.Log("Launch request accepted by adapter");
+                                            _log("Launch request accepted by adapter");
                                             deploymentState.LaunchSucceeded = true;
                                         }
                                         else
                                         {
                                             var errorMsg = message["message"]?.ToString() ?? "Unknown error";
-                                            _logger?.Log($"ERROR: Launch failed: {errorMsg}");
+                                            _log($"ERROR: Launch failed: {errorMsg}");
                                             deploymentState.LaunchSucceeded = false;
                                             deploymentState.DeploymentComplete = true;
                                             break;
@@ -271,12 +273,12 @@ namespace Meadow
                             }
                             catch (JsonException ex)
                             {
-                                _logger?.Log($"WARNING: Failed to parse DAP message: {ex.Message}");
+                                _log($"WARNING: Failed to parse DAP message: {ex.Message}");
                             }
                         }
                         catch (FormatException ex)
                         {
-                            _logger?.Log($"WARNING: Invalid Content-Length header: {ex.Message}");
+                            _log($"WARNING: Invalid Content-Length header: {ex.Message}");
                         }
                     }
                 }
@@ -287,23 +289,23 @@ namespace Meadow
             }
             catch (Exception ex)
             {
-                _logger?.Log($"ERROR: Exception while monitoring stdout: {ex.Message}");
+                _log($"ERROR: Exception while monitoring stdout: {ex.Message}");
             }
         }
 
-        private async Task MonitorStderrAsync(Process process, CancellationToken cancellationToken, Action adapterIsAlive)
+        private async Task MonitorStderrAsync(TextReader stderr, CancellationToken cancellationToken, Action adapterIsAlive)
         {
             try
             {
-                while (!process.HasExited && !cancellationToken.IsCancellationRequested)
+                while (!cancellationToken.IsCancellationRequested)
                 {
-                    var line = await process.StandardError.ReadLineAsync();
+                    var line = await stderr.ReadLineAsync();
                     if (line == null || cancellationToken.IsCancellationRequested) break;
                     adapterIsAlive();
 
                     if (!string.IsNullOrWhiteSpace(line))
                     {
-                        _logger?.Log($"[Adapter] {line}");
+                        _log($"[Adapter] {line}");
                     }
                 }
             }
@@ -313,7 +315,7 @@ namespace Meadow
             }
             catch (Exception ex)
             {
-                _logger?.Log($"WARNING: Exception while monitoring stderr: {ex.Message}");
+                _log($"WARNING: Exception while monitoring stderr: {ex.Message}");
             }
         }
 
@@ -325,13 +327,13 @@ namespace Meadow
                     var output = body?["output"]?.ToString();
                     if (!string.IsNullOrEmpty(output))
                     {
-                        _logger?.Log(output);
+                        _log(output);
                     }
                     break;
 
                 case "progressStart":
                     var title = body?["title"]?.ToString();
-                    _logger?.Log($"[Progress] {title}");
+                    _log($"[Progress] {title}");
                     break;
 
                 case "progressUpdate":
@@ -339,7 +341,7 @@ namespace Meadow
                     var percentage = body?["percentage"]?.ToObject<int>();
                     if (percentage.HasValue)
                     {
-                        _logger?.Log($"[Progress] {percentage}% {message}");
+                        _log($"[Progress] {percentage}% {message}");
                         // Note: outputLogger.ReportFileProgress() is async and requires UI thread
                         // For now, just log progress - visual progress won't appear for standalone deploy
                         // until VS provides a way to show DAP progress outside debug sessions
@@ -348,7 +350,7 @@ namespace Meadow
 
                 case "progressEnd":
                     var endMessage = body?["message"]?.ToString();
-                    _logger?.Log($"[Progress] {endMessage}");
+                    _log($"[Progress] {endMessage}");
                     break;
             }
         }

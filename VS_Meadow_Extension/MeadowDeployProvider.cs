@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Xml.Linq;
 using Task = System.Threading.Tasks.Task;
 
 namespace Meadow
@@ -148,7 +147,7 @@ namespace Meadow
                 // Note: This spawns the adapter directly, not via VS DAP Host infrastructure,
                 // so progress bars won't appear automatically. For full DAP Host support
                 // (with automatic progress bars), use F5 or Ctrl+F5 instead.
-                var dapHelper = new DapDeploymentHelper(outputLogger, adapterPath);
+                var dapHelper = new DapDeploymentHelper(outputLogger.Log, adapterPath);
                 
                 bool success = await dapHelper.DeployAsync(
                     projectPath,
@@ -251,7 +250,7 @@ namespace Meadow
                     return cachedDeploySupported;
                 }
 
-                cachedDeploySupported = LooksLikeMeadowAppProject(projectFile, projectDirectory);
+                cachedDeploySupported = MeadowAppProject.LooksLikeMeadowApp(projectFile, projectDirectory);
                 deploySupportCacheStampUtc = cacheStampUtc;
                 return cachedDeploySupported;
             }
@@ -282,48 +281,6 @@ namespace Meadow
             }
 
             return stamp;
-        }
-
-        private static bool LooksLikeMeadowAppProject(string projectFile, string projectDirectory)
-        {
-            var hasMeadowConfig = File.Exists(Path.Combine(projectDirectory, "meadow.config.yaml"));
-            var hasAppConfig = File.Exists(Path.Combine(projectDirectory, "app.config.yaml"));
-
-            if (!hasMeadowConfig || !hasAppConfig)
-            {
-                return false;
-            }
-
-            try
-            {
-                var doc = XDocument.Load(projectFile);
-                var sdk = doc.Root?.Attribute("Sdk")?.Value;
-
-                var hasMeadowSdk = !string.IsNullOrWhiteSpace(sdk)
-                    && sdk.IndexOf("Meadow.Sdk", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                if (!hasMeadowSdk)
-                {
-                    hasMeadowSdk = doc
-                        .Descendants()
-                        .Any(x => x.Name.LocalName == "Import"
-                            && x.Attribute("Sdk")?.Value?.IndexOf("Meadow.Sdk", StringComparison.OrdinalIgnoreCase) >= 0);
-                }
-
-                var assemblyName = doc
-                    .Descendants()
-                    .FirstOrDefault(x => x.Name.LocalName == "AssemblyName")
-                    ?.Value
-                    ?.Trim();
-
-                var isAppAssembly = string.Equals(assemblyName, "App", StringComparison.OrdinalIgnoreCase);
-
-                return hasMeadowSdk && isAppAssembly;
-            }
-            catch
-            {
-                return false;
-            }
         }
 
         private async Task<bool> IsProjectAMeadowApp()

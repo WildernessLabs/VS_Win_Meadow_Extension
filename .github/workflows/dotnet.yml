@@ -99,6 +99,9 @@ jobs:
       env:
         DevEnvDir: 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE'
 
+    - name: Run unit tests
+      run: dotnet test main/VS_Meadow_Extension.Tests -c Release --blame-hang-timeout 120s --blame-hang-dump-type none
+
     - name: Upload VSIX Artifacts
       uses: actions/upload-artifact@v4
       with:
