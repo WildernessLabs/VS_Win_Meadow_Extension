@@ -15,6 +15,10 @@ namespace Meadow
     /// </summary>
     internal class DapDeploymentHelper
     {
+        // How long the adapter may be silent before the deploy is given up. This is not a limit on the whole
+        // deploy: a Meadow OS 3.x publish and deploy takes well over a minute, and publishing can be quiet.
+        private static readonly TimeSpan AdapterSilenceTimeout = TimeSpan.FromMinutes(5);
+
         private readonly OutputLogger _logger;
         private readonly string _adapterPath;
         private int _sequence = 1;
@@ -84,10 +88,10 @@ namespace Meadow
                     // Disconnect
                     await SendDapRequestAsync(process.StandardInput, "disconnect", new { });
 
-                    // Wait for process to exit
-                    if (!process.HasExited)
+                    // Wait for process to exit, and don't leave a stuck adapter holding the serial port
+                    if (!process.HasExited && !await Task.Run(() => process.WaitForExit(5000)))
                     {
-                        await Task.Run(() => process.WaitForExit(5000), cancellationToken);
+                        process.Kill();
                     }
 
                     return deploymentSuccess;
@@ -127,19 +131,25 @@ namespace Meadow
 
         private async Task<bool> MonitorDeploymentAsync(Process process, CancellationToken cancellationToken)
         {
-            const int DeploymentTimeoutSeconds = 30;
             var deploymentState = new DeploymentState();
             bool deploymentSuccess = false;
-            var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(DeploymentTimeoutSeconds));
+            var timeoutCts = new CancellationTokenSource(AdapterSilenceTimeout);
             var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
             try
             {
                 // Monitor both stdout and stderr
-                var stdoutTask = MonitorStdoutAsync(process, linkedCts.Token, deploymentState);
-                var stderrTask = MonitorStderrAsync(process, linkedCts.Token);
+                Action adapterIsAlive = () =>
+                {
+                    // stderr can still be read after this method has finished and disposed the source
+                    try { timeoutCts.CancelAfter(AdapterSilenceTimeout); }
+                    catch (ObjectDisposedException) { }
+                };
+                var stdoutTask = MonitorStdoutAsync(process, linkedCts.Token, deploymentState, adapterIsAlive);
+                _ = MonitorStderrAsync(process, linkedCts.Token, adapterIsAlive);
 
-                await Task.WhenAny(stdoutTask, stderrTask);
+                // A pending read can't be cancelled, so wait for the cancellation as well as for the output
+                await Task.WhenAny(stdoutTask, Task.Delay(Timeout.Infinite, linkedCts.Token));
 
                 // If stdout completed normally, deploymentComplete flag was set
                 if (deploymentState.DeploymentComplete)
@@ -148,7 +158,7 @@ namespace Meadow
                 }
                 else if (timeoutCts.Token.IsCancellationRequested)
                 {
-                    _logger?.Log($"ERROR: Deployment timed out after {DeploymentTimeoutSeconds} seconds. Adapter did not complete.");
+                    _logger?.Log($"ERROR: Deployment timed out. The adapter sent nothing for {AdapterSilenceTimeout.TotalMinutes} minutes.");
                     deploymentSuccess = false;
                 }
                 else if (cancellationToken.IsCancellationRequested)
@@ -166,14 +176,15 @@ namespace Meadow
             }
         }
 
-        private async Task MonitorStdoutAsync(Process process, CancellationToken cancellationToken, DeploymentState deploymentState)
+        private async Task MonitorStdoutAsync(Process process, CancellationToken cancellationToken, DeploymentState deploymentState, Action adapterIsAlive)
         {
             try
             {
                 while (!process.HasExited && !cancellationToken.IsCancellationRequested)
                 {
                     var line = await process.StandardOutput.ReadLineAsync();
-                    if (line == null) break;
+                    if (line == null || cancellationToken.IsCancellationRequested) break;
+                    adapterIsAlive();
 
                     // DAP messages are preceded by Content-Length header
                     if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
@@ -280,14 +291,15 @@ namespace Meadow
             }
         }
 
-        private async Task MonitorStderrAsync(Process process, CancellationToken cancellationToken)
+        private async Task MonitorStderrAsync(Process process, CancellationToken cancellationToken, Action adapterIsAlive)
         {
             try
             {
                 while (!process.HasExited && !cancellationToken.IsCancellationRequested)
                 {
                     var line = await process.StandardError.ReadLineAsync();
-                    if (line == null) break;
+                    if (line == null || cancellationToken.IsCancellationRequested) break;
+                    adapterIsAlive();
 
                     if (!string.IsNullOrWhiteSpace(line))
                     {
