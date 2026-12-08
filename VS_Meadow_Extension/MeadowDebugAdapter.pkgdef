@@ -7,5 +7,9 @@
 "CLSID"="{DAB324E9-7B35-454C-ACA8-F6BB0D5C8673}"
 "Name"="Meadow Debug Adapter"
 "Adapter"="$PackageFolder$\DapAdapter\meadow-debugging.exe"
-"AdapterArgs"="--trace"
+"AdapterArgs"="--trace --log-dir=%LOCALAPPDATA%\\WildernessLabs\\DebugAdapterLogs"
 "AlwaysLoadLocal"=dword:00000001
+; Shown in the Language column of the Call Stack window. The zero GUID means there is no language service
+; (the same choice the CMake adapter makes); without both values the Debug Adapter Host warns on every launch.
+"Language"="C#"
+"LanguageId"="{00000000-0000-0000-0000-000000000000}"
